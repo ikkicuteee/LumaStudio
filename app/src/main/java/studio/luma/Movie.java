@@ -86,9 +86,9 @@ final class Movie {
       for (int k = 0; k < Math.ceil(len * rate); k++) {
         check();
         long us = (long) (val(c, "start") * 1000 + k * 1000000d / rate);
-        Bitmap b = m.getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST, 256, 256);
+        Bitmap b = m.getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST, 512, 512);
         if (b == null) throw new IOException("Could not read subject frame.");
-        out.write(model.mask(b, c.optDouble("smooth", .2)));
+        out.write(model.videoMask(b, c.optDouble("smooth", .2)));
         b.recycle();
         if (k % 5 == 0)
           app.event("progress", "Isolating person · " + (int) (100 * k / (len * rate)) + "%");
@@ -100,7 +100,7 @@ final class Movie {
         "-pix_fmt",
         "gray",
         "-s",
-        "256x256",
+        "512x512",
         "-r",
         "" + rate,
         "-i",
@@ -111,9 +111,9 @@ final class Movie {
     a = Math.max(2, (int) (a * factor) / 2 * 2);
     b = Math.max(2, (int) (b * factor) / 2 * 2);
     String morph = "";
-    for (int k = 0; k < Math.abs(c.optInt("edge")); k++)
+    for (int k = 0; k < 2 * Math.abs(c.optInt("edge")); k++)
       morph += c.optInt("edge") > 0 ? ",dilation" : ",erosion";
-    if (val(c, "feather") > 0) morph += ",gblur=sigma=" + n(val(c, "feather"));
+    if (val(c, "feather") > 0) morph += ",gblur=sigma=" + n(2 * val(c, "feather"));
     filters.add(
         "["
             + mask
@@ -123,7 +123,7 @@ final class Movie {
             + a
             + ":"
             + b
-            + ",fps="
+            + ":flags=bicubic,fps="
             + fps
             + ",format=gbrp[m"
             + i

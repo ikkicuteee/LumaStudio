@@ -974,7 +974,7 @@ dialog nav button,
   color: #fff6f4;
 }
 .editor header .icon[aria-label="Export"],
-.transport .icon[aria-label="Preview"],
+.transport .playToggle,
 dialog .wrap .solid,
 dialog nav .solid {
   background: linear-gradient(120deg, #ffd3b6, #d4b1fa);
@@ -1134,4 +1134,25 @@ output {
 .home {
   margin: auto;
   padding: 12px;
+}
+
+.transport button.playToggle,
+.transport button[aria-label="Cut"] {
+  flex-direction: row;
+  padding: 4px 11px;
+  min-width: 70px;
+}
+.transport button[aria-label="Cut"] {
+  background: #493c5e;
+  color: #f1deff;
+}
+.transport small {
+  min-width: 46px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 610px) {
+  .movie .clipLabel {
+    display: none;
+  }
 }

@@ -66,7 +66,6 @@ A connected Android 16 TECNO CM8 ran the three instrumentation cases in RenderTe
 4. Test an actual moving person, a still backdrop and looping video backdrop. Inspect edge motion in exported frames.
 5. Test cancellation, low storage, reboot and cache clearing. Exercise device H.264 and HEVC separately at 720p through 4K at 24, 30 and 60 fps where supported.
 
+## 0.5.0 device coverage
 
-
-
-
+On Android 16 (TECNO CM8), all 14 tests passed. The photo test checks actual canvas pixels during a held drag and brush stroke. The cutout checks include partial alpha coverage on a portrait and a 512-square video mask. The media test streams across a clip boundary, pauses, then cuts a playing composite preview without scrubbing. Existing export and codec checks are included. These checks do not measure sustained frame rate or mask quality across arbitrary scenes.

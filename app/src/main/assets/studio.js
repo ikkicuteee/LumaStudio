@@ -274,8 +274,11 @@ document.addEventListener(
   true,
 );
 function home() {
+  stopTimeline();
+  previewKey = "";
   $("video")?.releaseLive?.();
   clearTimeout(timer);
+  tiles.clear();
   project = null;
   localStorage.removeItem("open");
   Studio.landscape(false);
@@ -513,6 +516,7 @@ function back() {
   } else Studio.exit();
 }
 const glyphs = {
+  Pause: "M8 5v14M16 5v14",
   Next: "M9 5l7 7-7 7",
   Photo:
     "M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2M3 17l5-5 4 4 4-5 5 6M11 8a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
@@ -624,7 +628,7 @@ function wheel(box) {
       pending = "track";
       Studio.mic();
     }),
-    icon("Play", "Preview", () => renderMovie(true), true),
+    icon("Play", "Play timeline", toggleTimeline, true),
   );
   box.append(ring);
 }
@@ -698,7 +702,7 @@ function editor() {
   rail.append(el("nav", "tabs"), el("div", "tools"));
   refresh();
 }
-function refresh() {
+function refresh(redraw = true) {
   if (!project) return;
   if (!current()) selected = 0;
   const nav = $(".tabs"),
@@ -758,7 +762,7 @@ function refresh() {
     photoTools(tools);
   }
   tools.querySelectorAll(".wrap button").forEach(labelTool);
-  draw();
+  if (redraw) draw();
 }
 function slider(box, obj, key, label, min, max, initial = 0, step = 1) {
   const l = el("label"),
@@ -897,15 +901,9 @@ function receive(kind, data) {
     return;
   }
   if (kind === "preview") {
-    const player = $("video");
-    player.releaseLive?.();
-    player.onloadedmetadata = null;
-    player.onloadeddata = null;
-    player.ontimeupdate = null;
-    player.style.filter = "";
-    player.playbackRate = 1;
-    player.src = "/preview.mp4?" + Date.now();
-    player.hidden = false;
+    if (!video()) return;
+    previewKey = previewRequest;
+    previewRequest = "";
     if (videoConfirm) {
       videoConfirm = false;
       completed(
@@ -914,10 +912,12 @@ function receive(kind, data) {
       );
       modal.addEventListener(
         "close",
-        () => player.play().catch(() => toast("Press Play")),
+        () => {
+          if (video()) playRendered();
+        },
         { once: true },
       );
-    } else player.play().catch(() => toast("Press play to review"));
+    } else playRendered();
     return;
   }
   if (kind === "mask") {
@@ -1026,7 +1026,7 @@ const images = new Map(),
   fonts = new Set();
 let drawing = false,
   queued = false;
-let renderTick = 0,
+let scheduled = false,
   brush = "Ink",
   ink = "#f1aa33",
   penSize = 5;
@@ -1117,6 +1117,13 @@ function processPixels(data, settings, w, h) {
     worker.postMessage({ data, settings, id }, [data.data.buffer]);
   });
 }
+// Reuse rasterized image pixels during transforms and ink strokes. Cache
+// only preview tiles, never the full-resolution output.
+const tiles = new Map();
+function tileKey(o, p, w, h) {
+  const { x, y, rotation, scale, flipX, flipY, opacity, blend, ...pixels } = o;
+  return JSON.stringify([w, h, p.fill, pixels]);
+}
 async function paint(ctx, p, o, W, H, full) {
   if (o.matte?.length) {
     const tmp = surface(W, H),
@@ -1144,78 +1151,81 @@ async function paint(ctx, p, o, W, H, full) {
   ctx.rotate((o.rotation * Math.PI) / 180);
   ctx.scale(o.scale * (o.flipX ? -1 : 1), o.scale * (o.flipY ? -1 : 1));
   if (o.type === "image") {
-    const img = await image(o, full ? Math.max(W, H) : 1024);
-    const iw = img.width,
-      ih = img.height;
-    const crop = o.crop || [0, 0, 1, 1],
-      cw = iw * crop[2],
-      ch = ih * crop[3];
-    const s = (p.fill ? Math.max : Math.min)(w / cw, h / ch);
-    const dw = Math.round(cw * s),
-      dh = Math.round(ch * s);
-    const tile = surface(w, h),
-      t = tile.getContext("2d", { willReadFrequently: true });
-    t.filter = "hue-rotate(" + (o.hue || 0) + "deg)";
-    t.transform(
-      1,
-      (o.skewY || 0) / 100,
-      (o.skewX || 0) / 100,
-      0 + 1,
-      (-h * (o.skewX || 0)) / 200,
-      (-w * (o.skewY || 0)) / 200,
-    );
-    t.drawImage(
-      img,
-      iw * crop[0],
-      ih * crop[1],
-      cw,
-      ch,
-      (w - dw) / 2,
-      (h - dh) / 2,
-      dw,
-      dh,
-    );
-    t.resetTransform();
-    t.filter = "none";
-    if (o.repairs) {
-      for (const [u, v, dx, dy, r] of o.repairs) {
-        const radius = r * Math.min(w, h);
-        t.save();
-        t.beginPath();
-        t.arc(u * w, v * h, radius, 0, Math.PI * 2);
-        t.clip();
-        t.drawImage(tile, dx * w, dy * h);
-        t.restore();
-      }
-    }
-    if (
-      o.hsl ||
-      o.mask ||
-      o.rgb ||
-      o.region ||
-      adjustments.some(([key]) => o[key])
-    ) {
-      const fixed = { ...o };
-      if (o.mask) {
-        const mask = atob(o.mask),
-          buf = new Uint8Array(65536);
-        for (let y = 0; y < 256; y++)
-          for (let x = 0; x < 256; x++) {
-            const u = ((x * w) / 256 - (w - dw) / 2) / dw,
-              v = ((y * h) / 256 - (h - dh) / 2) / dh;
-            if (u >= 0 && u < 1 && v >= 0 && v < 1)
-              buf[y * 256 + x] = mask.charCodeAt(
-                Math.floor((crop[1] + v * crop[3]) * 256) * 256 +
-                  Math.floor((crop[0] + u * crop[2]) * 256),
-              );
-          }
-        fixed.mask = btoa(String.fromCharCode(...buf));
-      }
-      t.putImageData(
-        await processPixels(t.getImageData(0, 0, w, h), fixed, w, h),
-        0,
-        0,
+    const key = full ? null : tileKey(o, p, w, h);
+    let tile = tiles.get(key);
+    if (!tile) {
+      const img = await image(o, full ? Math.max(W, H) : 1024);
+      const iw = img.width,
+        ih = img.height;
+      const crop = o.crop || [0, 0, 1, 1],
+        cw = iw * crop[2],
+        ch = ih * crop[3];
+      const s = (p.fill ? Math.max : Math.min)(w / cw, h / ch);
+      const dw = Math.round(cw * s),
+        dh = Math.round(ch * s);
+      tile = surface(w, h);
+      const t = tile.getContext("2d", { willReadFrequently: true });
+      t.filter = "hue-rotate(" + (o.hue || 0) + "deg)";
+      t.transform(
+        1,
+        (o.skewY || 0) / 100,
+        (o.skewX || 0) / 100,
+        0 + 1,
+        (-h * (o.skewX || 0)) / 200,
+        (-w * (o.skewY || 0)) / 200,
       );
+      t.drawImage(
+        img,
+        iw * crop[0],
+        ih * crop[1],
+        cw,
+        ch,
+        (w - dw) / 2,
+        (h - dh) / 2,
+        dw,
+        dh,
+      );
+      t.resetTransform();
+      t.filter = "none";
+      if (o.repairs) {
+        for (const [u, v, dx, dy, r] of o.repairs) {
+          const radius = r * Math.min(w, h);
+          t.save();
+          t.beginPath();
+          t.arc(u * w, v * h, radius, 0, Math.PI * 2);
+          t.clip();
+          t.drawImage(tile, dx * w, dy * h);
+          t.restore();
+        }
+      }
+      if (
+        o.hsl ||
+        o.mask ||
+        o.rgb ||
+        o.region ||
+        adjustments.some(([key]) => o[key])
+      ) {
+        const fixed = { ...o };
+        if (o.mask) {
+          const guide = surface(256, 256).getContext("2d");
+          guide.drawImage(img, 0, 0, 256, 256);
+          fixed.maskGeometry = {
+            crop,
+            dw,
+            dh,
+            guide: guide.getImageData(0, 0, 256, 256).data,
+          };
+        }
+        t.putImageData(
+          await processPixels(t.getImageData(0, 0, w, h), fixed, w, h),
+          0,
+          0,
+        );
+      }
+      if (key && tileKey(o, p, w, h) === key) {
+        if (tiles.size >= 5) tiles.delete(tiles.keys().next().value);
+        tiles.set(key, tile);
+      }
     }
     ctx.beginPath();
     ctx.roundRect(-w / 2, -h / 2, w, h, (Math.min(w, h) * p.radius) / 100);
@@ -1226,13 +1236,15 @@ async function paint(ctx, p, o, W, H, full) {
       ctx.lineWidth = o.border * unit * 2;
       ctx.stroke();
     }
-    tile.width = 1;
+    if (full) tile.width = 1;
   } else if (o.type === "ink") {
     ctx.strokeStyle = o.color;
     ctx.lineWidth = (o.size * unit) / 3;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     ctx.beginPath();
+    if (o.points.length === 1)
+      ctx.moveTo((o.points[0][0] - 0.5) * W + 0.01, (o.points[0][1] - 0.5) * H);
     for (const [x, y] of o.points) ctx.lineTo((x - 0.5) * W, (y - 0.5) * H);
     ctx.stroke();
   } else {
@@ -1264,8 +1276,8 @@ async function photo(p, out, full = false) {
   for (const o of p.layers) await paint(ctx, p, o, out.width, out.height, full);
 }
 function draw(stopPlayback = true) {
-  const tick = ++renderTick;
   if (stopPlayback && video()) {
+    stopTimeline();
     const player = $("video");
     player.releaseLive?.();
     player.pause();
@@ -1274,8 +1286,11 @@ function draw(stopPlayback = true) {
     player.style.filter = "";
     player.ontimeupdate = null;
   }
+  if (scheduled) return;
+  scheduled = true;
   requestAnimationFrame(async () => {
-    if (tick !== renderTick || !project) return;
+    scheduled = false;
+    if (!project) return;
     if (drawing) {
       queued = true;
       return;
@@ -1287,10 +1302,13 @@ function draw(stopPlayback = true) {
         temp = surface(...dimensions(900, p.ratio));
       if (video()) await storyboard(temp);
       else await photo(p, temp);
-      if (tick !== renderTick || project !== p) return;
+      // A newer gesture queues the next frame. Still present this one.
+      if (project !== p || !c.isConnected) return;
       c.toggleAttribute("data-clear", !!p.transparent);
-      c.width = temp.width;
-      c.height = temp.height;
+      if (c.width !== temp.width || c.height !== temp.height) {
+        c.width = temp.width;
+        c.height = temp.height;
+      } else c.getContext("2d").clearRect(0, 0, c.width, c.height);
       c.getContext("2d").drawImage(temp, 0, 0);
       c.dataset.ready = "yes";
       autosave();
@@ -1359,6 +1377,7 @@ function gestures(c) {
           blend: brush === "Erase" ? "destination-out" : "source-over",
         });
         selected = project.layers.push(path) - 1;
+        draw();
       } else if (project.kind === "Collage") {
         const i = project.layers.findLastIndex(
           (o) =>
@@ -1377,8 +1396,13 @@ function gestures(c) {
       o = current();
     pointers.set(e.pointerId, p);
     if (offset) o.repairs.push([...localPoint(o, p), ...offset, penSize / 100]);
-    else if (path) path.points.push(path.width ? localPoint(o, p) : p);
-    else if (pointers.size === 2) {
+    else if (path) {
+      const events = e.getCoalescedEvents?.() || [];
+      for (const sample of events.length ? events : [e]) {
+        const q = point(sample);
+        path.points.push(path.width ? localPoint(o, q) : q);
+      }
+    } else if (pointers.size === 2) {
       const [a, b] = [...pointers.values()],
         d = Math.hypot(a[0] - b[0], a[1] - b[1]);
       if (distance) o.scale = clamp((o.scale * d) / distance, 0.04, 8);
@@ -2038,6 +2062,194 @@ function trimHandles(sheet, c, left, width, start, track, needle, time) {
     };
   }
 }
+// The transport uses project milliseconds, including transition overlaps.
+// Straight cuts stream directly. Composites use the full rendered edit.
+let previewKey = "",
+  previewRequest = "",
+  playback = null;
+function movieKey() {
+  return JSON.stringify(project, (key, value) =>
+    key === "peaks" ? undefined : value,
+  );
+}
+function playIcon() {
+  const b = $(".transport .playToggle");
+  if (!b) return;
+  const playing = !!playback && !playback.player.paused;
+  b.querySelector("path").setAttribute("d", glyphs[playing ? "Pause" : "Play"]);
+  b.querySelector("span").textContent = playing ? "Pause" : "Play";
+  b.setAttribute("aria-label", playing ? "Pause" : "Play");
+}
+function stopTimeline() {
+  if (!playback) return;
+  const { player, frame } = playback;
+  playback = null;
+  cancelAnimationFrame(frame);
+  player.onended =
+    player.onerror =
+    player.onloadedmetadata =
+    player.onloadeddata =
+      null;
+  player.ontimeupdate = null;
+  player.releaseLive?.();
+  player.pause();
+  playIcon();
+}
+function syncClock(session) {
+  const { player, part, plan } = session;
+  if (player.readyState < 1 || player.seeking) return;
+  const ms = player.currentTime * 1000;
+  clock = clamp(
+    part ? part.start + (ms - (part.c.start || 0)) / (part.c.speed || 1) : ms,
+    0,
+    plan.at(-1).end - 1,
+  );
+  const active = plan.findLastIndex((p) => p.start <= clock);
+  if (active >= 0 && selected !== active && selected < plan.length) {
+    selected = active;
+    refresh(false);
+  }
+  $(".transport")?.sync?.();
+}
+function followPlayer(player, plan, part = null) {
+  const session = { player, plan, part, frame: 0 };
+  playback = session;
+  function finish() {
+    if (playback !== session) return;
+    const next = part && plan[plan.indexOf(part) + 1];
+    if (next) {
+      clock = next.start;
+      liveClip(next.c, plan, next);
+      return;
+    }
+    clock = plan.at(-1).end - 1;
+    stopTimeline();
+    $(".transport")?.sync?.();
+  }
+  function frame() {
+    if (playback !== session) return;
+    if (
+      part &&
+      !player.seeking &&
+      player.readyState >= 2 &&
+      player.currentTime * 1000 >= part.c.end
+    ) {
+      finish();
+      return;
+    }
+    syncClock(session);
+    session.frame = requestAnimationFrame(frame);
+  }
+  player.onended = finish;
+  player.onplaying = () => {
+    if (playback === session) playIcon();
+  };
+  player.addEventListener("pause", playIcon, { once: true });
+  session.frame = requestAnimationFrame(frame);
+  playIcon();
+}
+function playRendered() {
+  stopTimeline();
+  const player = $("video"),
+    plan = schedule();
+  player.hidden = false;
+  player.controls = true;
+  player.style.filter = "";
+  player.playbackRate = 1;
+  player.volume = 1;
+  player.onerror = () => {
+    stopTimeline();
+    previewKey = "";
+    toast("Preview unavailable. Try Play again.");
+  };
+  player.onloadedmetadata = () => {
+    player.currentTime = Math.min(clock / 1000, player.duration);
+    followPlayer(player, plan);
+    player.play().catch(() => toast("Press Play"));
+  };
+  player.src = "/preview.mp4?" + Date.now();
+}
+function toggleTimeline() {
+  if (!video() || busy) return;
+  if (playback) {
+    const { player } = playback;
+    if (!player.paused) {
+      player.pause();
+      syncClock(playback);
+      playIcon();
+    } else player.play().catch(() => toast("Playback unavailable"));
+    return;
+  }
+  const plan = schedule();
+  if (!plan.length) return;
+  if (clock >= plan.at(-1).end - 40) clock = 0;
+  if (previewKey && previewKey === movieKey()) return playRendered();
+  const simple =
+    !project.tracks.length &&
+    !project.fill &&
+    project.clips.every(
+      (c) =>
+        !c.key &&
+        !c.rampEnd &&
+        !c.reverse &&
+        !c.crop &&
+        !c.fade &&
+        !c.audioFade &&
+        !c.rotation &&
+        !c.glitch &&
+        !c.stabilize &&
+        !c.clean &&
+        (c.volume ?? 1) <= 1 &&
+        (!c.transition || c.transition === "cut") &&
+        Math.abs(c.w / c.h - project.ratio) < 0.01,
+    );
+  if (simple) {
+    const part = plan.findLast((p) => p.start <= clock);
+    liveClip(part.c, plan, part);
+  } else
+    renderMovie(true).catch((e) => {
+      progress("");
+      toast(e.message);
+    });
+}
+function splitHere(layerOnly = false) {
+  if (playback) {
+    playback.player.pause();
+    syncClock(playback);
+    playIcon();
+  }
+  const base = !layerOnly,
+    items = base ? project.clips : project.tracks;
+  const i = base
+    ? schedule().findLastIndex((p) => p.start <= clock)
+    : selected - project.clips.length;
+  const c = items[i];
+  if (!c) return;
+  const t = Math.round(
+    sourceTime(c, clock - (base ? schedule()[i].start : c.offset)),
+  );
+  const point = c.reverse ? c.end - t : (c.start || 0) + t;
+  if (point - (c.start || 0) < 80 || c.end - point < 80)
+    return toast("Move the playhead inside the selected clip.");
+  change(() => {
+    const next = { ...c, transition: "cut" };
+    if (c.rampEnd) {
+      next.speed = c.rampEnd =
+        (c.speed || 1) +
+        ((c.rampEnd - (c.speed || 1)) * t) / (c.end - (c.start || 0));
+    }
+    if (c.reverse) {
+      next.end = point;
+      c.start = point;
+    } else {
+      next.start = point;
+      c.end = point;
+    }
+    if (!base) next.offset = clock;
+    items.splice(i + 1, 0, next);
+    selected = (base ? 0 : project.clips.length) + i + 1;
+  });
+}
 function timeline() {
   const t = $(".timeline"),
     x = t.scrollLeft,
@@ -2068,7 +2280,8 @@ function timeline() {
     draw();
   };
   bar.append(
-    icon("Play", "Preview", () => renderMovie(true)),
+    icon("Play", "Play", toggleTimeline),
+    icon("Split", "Cut", () => splitHere()),
     icon("Back", "Previous frame", () => step(-1), true),
     slider,
     icon("Next", "Next frame", () => step(1), true),
@@ -2076,8 +2289,15 @@ function timeline() {
   );
   const status = el("strong", "clipLabel", selectionLabel());
 
+  bar.firstChild.classList.add("playToggle");
   bar.prepend(status);
+  bar.sync = () => {
+    slider.value = clock;
+    time.textContent = (clock / 1000).toFixed(2) + "s";
+    seek();
+  };
   $(".body").after(bar);
+  playIcon();
   const offsets = [24];
   const scale = Math.max(
     zoom,
@@ -2192,9 +2412,16 @@ function timeline() {
         "  " +
         (lengthMs(c) / 1000).toFixed(1) +
         "s",
-      () => {
+      (e) => {
         selected = i;
-        clock = track ? c.offset : plan[i].start;
+        const bounds = b.getBoundingClientRect();
+        const fraction = e.detail
+          ? clamp((e.clientX - bounds.left) / bounds.width, 0, 1)
+          : 0;
+        clock = track
+          ? c.offset
+          : plan[i].start +
+            fraction * ((plan[i + 1]?.start ?? len) - plan[i].start);
         section = track ? "Tracks" : "Clips";
         refresh();
       },
@@ -2329,32 +2556,7 @@ function videoTools(box) {
   if (section === "Clips" || section === "Tracks") {
     const actions = row(
       btn("Trim / time", () => trim(c)),
-      btn("Split", () => {
-        const t = Math.round(
-          sourceTime(c, clock - (base ? schedule()[i].start : c.offset)),
-        );
-        const point = c.reverse ? c.end - t : (c.start || 0) + t;
-        if (point - (c.start || 0) < 80 || c.end - point < 80)
-          return toast("Move the playhead inside the selected clip.");
-        change(() => {
-          const next = { ...c, transition: "cut" };
-          if (c.rampEnd) {
-            next.speed = c.rampEnd =
-              (c.speed || 1) +
-              ((c.rampEnd - (c.speed || 1)) * t) / (c.end - (c.start || 0));
-          }
-          if (c.reverse) {
-            next.end = point;
-            c.start = point;
-          } else {
-            next.start = point;
-            c.end = point;
-          }
-          if (!base) next.offset = clock;
-          items.splice(i + 1, 0, next);
-          selected++;
-        });
-      }),
+      btn("Split", () => splitHere(!base)),
       btn("Duplicate", () =>
         change(() => {
           items.splice(i + 1, 0, clone(c));
@@ -2381,7 +2583,7 @@ function videoTools(box) {
         );
     if (c.rampEnd)
       actions.append(btn("Clear ramp", () => change(() => delete c.rampEnd)));
-    if (base) actions.append(btn("Live clip", () => liveClip(c)));
+
     if (base && lengthMs(c) > 600)
       actions.append(
         btn("Speed ramp", () =>
@@ -2499,7 +2701,7 @@ function videoTools(box) {
         btn("Backdrop photo", () => pick("image", "back")),
         btn("Backdrop movie", () => pick("video", "back")),
       ),
-      el("p", "", "Use Preview to render the subject mask and background."),
+      el("p", "", "Play the timeline to review the cutout."),
     );
     for (const [k, label, min, max, v, step] of [
       ["edge", "Mask edge", -6, 6, 0, 1],
@@ -2568,6 +2770,11 @@ function videoTools(box) {
     slider(box, c, k, label, min, max, 0, 0.05);
 }
 async function renderMovie(proxy, output) {
+  if (proxy) {
+    stopTimeline();
+    previewKey = "";
+    previewRequest = movieKey();
+  }
   if (!project.clips.length) return toast("Choose a clip.");
   progress("Preparing timeline…");
   const p = clone(project);
@@ -3236,10 +3443,13 @@ function liveSurface(player, c) {
   }
   if (player.requestVideoFrameCallback) frame();
 }
-function liveClip(c) {
+function liveClip(c, plan = schedule(), part = plan.find((p) => p.c === c)) {
+  stopTimeline();
   const player = $("video");
   player.releaseLive?.();
   player.hidden = false;
+  player.controls = false;
+  player.volume = clamp(c.volume ?? 1, 0, 1);
   player.src = "/preview.mp4?source=" + c.id;
   player.style.filter =
     "brightness(" +
@@ -3262,13 +3472,21 @@ function liveClip(c) {
     }
   };
   player.onloadedmetadata = () => {
-    player.currentTime = (c.start || 0) / 1000;
+    player.currentTime =
+      ((c.start || 0) +
+        clamp(clock - part.start, 0, lengthMs(c) - 1) * (c.speed || 1)) /
+      1000;
+    followPlayer(player, plan, part);
     player.play().catch(() => toast("Press Play"));
   };
-  player.ontimeupdate = () => {
-    if (player.currentTime * 1000 >= c.end) player.pause();
+  player.onerror = () => {
+    stopTimeline();
+    player.onerror = null;
+    renderMovie(true).catch((e) => {
+      progress("");
+      toast(e.message);
+    });
   };
-  player.onerror = () => toast("This provider cannot stream. Use Preview.");
 }
 window.addEventListener("resize", () => {
   if (video() && $(".timeline")) timeline();

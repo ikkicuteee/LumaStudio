@@ -47,6 +47,30 @@ public class RenderTest {
     event.recycle();
   }
 
+  void dragHeld(String check) throws Exception {
+    JSONArray pos =
+        new JSONArray(
+            js(
+                "(()=>{const r=$('.stage canvas').getBoundingClientRect();return"
+                    + " [(r.x+r.width*.5)*devicePixelRatio,(r.y+r.height*.5)*devicePixelRatio,r.width*devicePixelRatio]})()"));
+    long start = android.os.SystemClock.uptimeMillis();
+    for (int i = 0; i <= 13; i++) {
+      if (i == 13) waitFor(check);
+      var e =
+          android.view.MotionEvent.obtain(
+              start,
+              android.os.SystemClock.uptimeMillis(),
+              i == 0 ? 0 : i == 13 ? 1 : 2,
+              (float) (pos.getDouble(0) + Math.min(12, i) * pos.getDouble(2) / 60),
+              (float) pos.getDouble(1),
+              0);
+      InstrumentationRegistry.getInstrumentation()
+          .runOnMainSync(() -> activity.web.dispatchTouchEvent(e));
+      e.recycle();
+      Thread.sleep(12);
+    }
+  }
+
   void gesture(float x, float y, float dx) throws Exception {
     long start = android.os.SystemClock.uptimeMillis();
     for (int i = 0; i <= 5; i++) {
@@ -126,7 +150,11 @@ public class RenderTest {
       if ("true".equals(js(condition))) return;
       Thread.sleep(100);
     }
-    fail(condition + " failed. " + js("document.body.innerText"));
+    fail(
+        condition
+            + " failed. "
+            + js(
+                "[clock,selected,playback?.player.paused,$('video')?.readyState,notice.textContent,current()?.x,document.body.innerText]"));
   }
 
   @Test
@@ -149,6 +177,9 @@ public class RenderTest {
       assertTrue((mask[128 * 256 + 128] & 255) > 160);
       assertTrue((mask[0] & 255) < 80);
       assertArrayEquals(mask, person.mask(b, .25));
+      byte[] detailed = person.videoMask(b, 0);
+      assertEquals(512 * 512, detailed.length);
+      assertTrue((detailed[256 * 512 + 256] & 255) > 160);
     }
   }
 
@@ -181,7 +212,16 @@ public class RenderTest {
     waitFor(
         "modal.open && modal.textContent.includes('Background removed') && project.transparent &&"
             + " !!current().mask");
-    snapshot("mask");
+    waitFor("!drawing && !scheduled");
+    assertEquals(
+        "true",
+        js(
+            "(()=>{const"
+                + " c=$('canvas'),d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let"
+                + " count=0;for(let i=3;i<d.length;i+=4)if(d[i]>5&&d[i]<250)count++;return"
+                + " count>250})()"));
+    js("modal.close()");
+    snapshot("cutout");
     js("modal.close();cutout(current(),'green')");
     assertEquals(
         "true",
@@ -252,6 +292,12 @@ public class RenderTest {
     js("openTool('')");
     waitFor("!!document.querySelector('canvas')?.dataset.ready");
     assertEquals("255", js("$('canvas').getContext('2d').getImageData(30,30,1,1).data[0]"));
+    dragHeld("current().x>.6 && $('canvas').getContext('2d').getImageData(30,30,1,1).data[1]>245");
+    js("restore(undo,redo);openTool('Draw');ink='#00ff00'");
+    dragHeld(
+        "current().type==='ink' &&"
+            + " $('canvas').getContext('2d').getImageData(510,300,1,1).data[1]>150");
+    js("restore(undo,redo);openTool('')");
     js("change(()=>current().hsl={0:{h:120,s:0,l:0}})");
     waitFor("$('canvas').getContext('2d').getImageData(30,30,1,1).data[1]>200");
     js("restore(undo,redo);change(()=>current().saturation=-100)");
@@ -449,6 +495,12 @@ public class RenderTest {
     waitFor("!!$('canvas').dataset.ready&&innerWidth>innerHeight");
     waitFor("!!$('.film img')?.naturalWidth && !!$('.wheel')");
     snapshot("film");
+    js(
+        "var initialEdit=clone(project);project.clips.forEach(c=>{c.key=false;c.transition='cut'});clock=0;refresh();$('.playToggle').click()");
+    waitFor("clock>850 && selected===1");
+    js("$('.playToggle').click()");
+    assertEquals("true", js("$('video').paused && clock>800"));
+    js("openProject(initialEdit)");
     JSONArray grip =
         new JSONArray(
             js(
@@ -470,7 +522,12 @@ public class RenderTest {
         "project.clips[0].key=false;openTool('Person');[...$('.tools').querySelectorAll('button')].find(b=>b.textContent==='Green"
             + " screen').click()");
     waitFor("modal.open && modal.textContent.includes('Green screen created') && !busy");
-    js("modal.close();draw();openTool('Menu')");
+    js("modal.close()");
+    waitFor("playback && !playback.player.paused && clock>220");
+    js("document.querySelector('.transport [aria-label=Cut]').click()");
+    assertEquals("3", js("project.clips.length"));
+    assertEquals("true", js("Math.abs(project.clips[0].end-clock)<3"));
+    js("restore(undo,redo);clock=0;draw();openTool('Menu')");
     assertEquals("3", js("document.querySelectorAll('.insert').length"));
     js(
         "document.querySelectorAll('.insert')[1].click();modal.close();receive('picked',JSON.stringify([{...project.clips[0],name:'Inserted'}]))");

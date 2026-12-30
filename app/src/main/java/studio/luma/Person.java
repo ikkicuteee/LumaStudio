@@ -51,6 +51,41 @@ final class Person implements AutoCloseable {
     return previous;
   }
 
+  // The 256-square prediction is a confidence field, not a hard stencil.
+  // Weight its four nearest samples by their similarity to the decoded frame.
+  private final int[] detail = new int[512 * 512];
+  private final byte[] refined = new byte[512 * 512];
+
+  private static int luminance(int rgb) {
+    return ((rgb >> 16 & 255) + 2 * (rgb >> 8 & 255) + (rgb & 255)) / 4;
+  }
+
+  byte[] videoMask(Bitmap frame, double history) {
+    byte[] coarse = mask(frame, history);
+    Bitmap large = Bitmap.createScaledBitmap(frame, 512, 512, true);
+    large.getPixels(detail, 0, 512, 0, 0, 512, 512);
+    if (large != frame) large.recycle();
+    for (int y = 0; y < 512; y++)
+      for (int x = 0; x < 512; x++) {
+        int left = (x - 1) >> 1, top = (y - 1) >> 1;
+        int i = y * 512 + x;
+        int guide = luminance(detail[i]);
+        float sum = 0, weight = 0;
+        for (int dy = 0; dy <= 1; dy++)
+          for (int dx = 0; dx <= 1; dx++) {
+            int u = Math.min(255, Math.max(0, left + dx)), v = Math.min(255, Math.max(0, top + dy));
+            int k = v * 256 + u;
+            int diff = guide - luminance(pixels[k]);
+            int spatial = (dx == (x & 1) ? 1 : 3) * (dy == (y & 1) ? 1 : 3);
+            float w = spatial / (900f + diff * diff);
+            sum += w * (coarse[k] & 255);
+            weight += w;
+          }
+        refined[i] = (byte) Math.round(sum / weight);
+      }
+    return refined;
+  }
+
   public void close() {
     model.close();
   }

@@ -38,6 +38,87 @@ function mixHue(d, i, bands, amount) {
       255 * (l - s * Math.min(l, 1 - l) * clamp(Math.min(k - 3, 9 - k), -1, 1));
   }
 }
+// Fit local alpha against luminance on the inference grid. Interpolating
+// the coefficients at output resolution keeps real edges without block steps.
+function guidedMask(o, w, h) {
+  const { crop, dw, dh, guide } = o.maskGeometry;
+  const bytes = atob(o.mask),
+    n = 256,
+    count = n * n;
+  const alpha = new Float32Array(count),
+    gray = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    alpha[i] = bytes.charCodeAt(i);
+    gray[i] = (guide[4 * i] + 2 * guide[4 * i + 1] + guide[4 * i + 2]) / 4;
+  }
+  const slope = new Float32Array(count),
+    bias = new Float32Array(count);
+  for (let y = 0; y < n; y++)
+    for (let x = 0; x < n; x++) {
+      let l = 0,
+        a = 0,
+        ll = 0,
+        la = 0,
+        k = 0;
+      for (let v = Math.max(0, y - 1); v <= Math.min(255, y + 1); v++)
+        for (let u = Math.max(0, x - 1); u <= Math.min(255, x + 1); u++) {
+          const p = v * n + u;
+          l += gray[p];
+          a += alpha[p];
+          ll += gray[p] * gray[p];
+          la += gray[p] * alpha[p];
+          k++;
+        }
+      const i = y * n + x;
+      slope[i] = clamp(
+        (la - (l * a) / k) / (ll - (l * l) / k + 225 * k),
+        -2,
+        2,
+      );
+      bias[i] = a / k - (slope[i] * l) / k;
+    }
+  if (o.feather) {
+    const src = surface(n, n).getContext("2d"),
+      dst = surface(n, n).getContext("2d");
+    const data = src.createImageData(n, n);
+    for (let i = 0; i < count; i++) data.data[4 * i + 3] = alpha[i];
+    src.putImageData(data, 0, 0);
+    dst.filter = "blur(" + o.feather + "px)";
+    dst.drawImage(src.canvas, 0, 0);
+    const blurred = dst.getImageData(0, 0, n, n).data;
+    for (let i = 0; i < count; i++) alpha[i] = blurred[i * 4 + 3];
+  }
+  const sx = (o.skewX || 0) / 100,
+    sy = (o.skewY || 0) / 100,
+    det = 1 - sx * sy;
+  function sample(buf, i, x, y) {
+    return (
+      (1 - y) * ((1 - x) * buf[i] + x * buf[i + 1]) +
+      y * ((1 - x) * buf[i + n] + x * buf[i + n + 1])
+    );
+  }
+  return (x, y, lum) => {
+    const dx = x + 0.5 - w / 2,
+      dy = y + 0.5 - h / 2;
+    const u = clamp(
+      256 * (crop[0] + (0.5 + (dx - sx * dy) / det / dw) * crop[2]) - 0.5,
+      0,
+      254.99999,
+    );
+    const v = clamp(
+      256 * (crop[1] + (0.5 + (dy - sy * dx) / det / dh) * crop[3]) - 0.5,
+      0,
+      254.99999,
+    );
+    const i = (v | 0) * n + (u | 0),
+      fx = u % 1,
+      fy = v % 1;
+    const base = sample(alpha, i, fx, fy);
+    if (o.feather || base === 0 || base === 255) return base;
+    const edge = sample(slope, i, fx, fy) * lum + sample(bias, i, fx, fy);
+    return 0.35 * base + 0.65 * clamp(edge, 0, 255);
+  };
+}
 function adjust(data, o, w, h) {
   const d = data.data;
   const bands = Object.entries(o.hsl || {});
@@ -47,21 +128,7 @@ function adjust(data, o, w, h) {
   const temp = o.temperature || 0,
     tint = o.tint || 0,
     grain = o.grain || 0;
-  let mask = o.mask ? atob(o.mask) : null;
-  if (mask) {
-    const tmp = surface(256, 256),
-      m = tmp.getContext("2d"),
-      a = m.createImageData(256, 256);
-    for (let i = 0; i < mask.length; i++)
-      a.data[4 * i + 3] = mask.charCodeAt(i);
-    m.putImageData(a, 0, 0);
-    if (o.feather) {
-      const blur = surface(256, 256).getContext("2d");
-      blur.filter = "blur(" + o.feather + "px)";
-      blur.drawImage(tmp, 0, 0);
-      mask = blur.getImageData(0, 0, 256, 256).data;
-    } else mask = a.data;
-  }
+  const mask = o.mask ? guidedMask(o, w, h) : null;
   const raw =
     o.sharp ||
     o.noise ||
@@ -187,8 +254,7 @@ function adjust(data, o, w, h) {
     }
     if (o.hsl) mixHue(d, i, bands, mix);
     if (mask) {
-      let alpha =
-        mask[4 * (Math.floor(y * 256) * 256 + Math.floor(x * 256)) + 3];
+      let alpha = mask((i / 4) % w, Math.floor(i / 4 / w), lum * 255);
       alpha = clamp((alpha - 128) * 1.2 + 128 + (o.edge || 0) * 13, 0, 255);
       d[i + 3] *= (o.invert ? 255 - alpha : alpha) / 255;
     }

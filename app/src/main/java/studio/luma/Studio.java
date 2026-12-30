@@ -56,6 +56,8 @@ public class Studio extends Activity {
     setContentView(safe);
     WebSettings settings = web.getSettings();
     settings.setJavaScriptEnabled(true);
+    // Only packaged UI runs here. Play must survive async renders and source changes.
+    settings.setMediaPlaybackRequiresUserGesture(false);
     settings.setDomStorageEnabled(true);
     settings.setAllowFileAccess(false);
     settings.setAllowContentAccess(false);
