@@ -1,0 +1,2 @@
+scripts/*.sh text eol=lf
+scripts/post-commit text eol=lf

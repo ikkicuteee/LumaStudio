@@ -1,0 +1,13 @@
+#!/bin/sh
+[ "$LUMA_LINK_COMMIT" != 1 ] || exit 0
+[ "$(git symbolic-ref -q HEAD)" = refs/heads/main ] || exit 0
+[ "$(git remote get-url --push origin)" = https://github.com/ikkicuteee/LumaStudio.git ] || exit 0
+export GIT_TERMINAL_PROMPT=0
+git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin refs/heads/main:refs/heads/main || {
+  echo "Luma Studio push failed. No APK published." >&2
+  exit 1
+}
+bash scripts/publish-apk.sh --publish || {
+  echo "Luma Studio release failed. Check GitHub Releases and retry bash scripts/publish-apk.sh after correcting the error." >&2
+  exit 1
+}

@@ -69,3 +69,17 @@ The Android activity and bridge live in app/src/main/java/studio/luma. Movie bui
 - Projects has separate Photos and Videos tabs with counts. Photos includes collages.
 - Choose resolution when exporting. Screen is selected every time, including when reopening an older project. It fits the project inside the display's physical pixel dimensions in the correct orientation. For example, 1260 × 2800 gives 2240 × 1260 for landscape 16:9. Video dimensions round to even pixels.
 - Choose HD, Full HD, HD/HQ 1440p, 4K, or Custom to override Screen for one export. Check the pixel dimensions shown next to each option. Custom exposes editable width and height. These choices do not resize the project or original media.
+
+## Publishing Android builds
+
+The maintainer's Windows checkout uses a local post-commit hook. Commits on main automatically push to GitHub. For a new version, bump both versionName (X.Y.Z) and versionCode in app/build.gradle. The hook builds the pushed commit with the local Android debug key, checks its package, version and signing certificate, then attaches the APK to a public GitHub Release. After GitHub confirms the upload digest, the hook commits and pushes the new download link. Existing versions are never replaced.
+
+The hook is local to the configured checkout. GitHub web edits and other clones do not run it. The scripts require Git Bash, GitHub CLI with repository write access, JDK 17 or 21, Android SDK 35, Build Tools 36.1.0, and the original signing key. Local Git settings luma.javaHome and luma.androidHome override JAVA_HOME and ANDROID_HOME. The hook source is scripts/post-commit.
+
+Run the following in Git Bash on the publishing computer to verify a build without uploading it.
+
+```bash
+bash scripts/publish-apk.sh --check
+```
+
+If a push fails, resolve the Git error first. After main is synchronized, run `bash scripts/publish-apk.sh` to retry publishing or restore the download link. Check GitHub Releases for an unfinished draft if an upload was interrupted. See DEPENDENCIES.md for outstanding distribution review.
