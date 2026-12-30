@@ -23,11 +23,27 @@ public class RenderTest {
             inst.startActivitySync(
                 new Intent(inst.getTargetContext(), Studio.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    inst.runOnMainSync(
+        () ->
+            activity
+                .getWindow()
+                .addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON));
   }
 
   @After
   public void close() {
     activity.finish();
+  }
+
+  int[] screenOutput(double ratio, boolean video) {
+    var mode = activity.getWindowManager().getDefaultDisplay().getMode();
+    int a = mode.getPhysicalWidth(), b = mode.getPhysicalHeight();
+    double shortEdge = Math.min(Math.min(a, b), Math.max(a, b) / ratio);
+    int multiple = video ? 2 : 1;
+    return new int[] {
+      (int) Math.round(shortEdge * ratio / multiple) * multiple,
+      (int) Math.round(shortEdge / multiple) * multiple
+    };
   }
 
   void touch(String selector, int action) throws Exception {
@@ -105,8 +121,29 @@ public class RenderTest {
     snapshot("picker");
     gesture(10, 10, 0);
     waitFor("!modal.open");
-    js("$('.choices button:last-child').click()");
+    js(
+        "for(const kind of"
+            + " ['Photo','Collage','Video'])Studio.save(JSON.stringify({id:'tab'+kind,kind,name:kind+'"
+            + " example'}),'');$('.choices button:last-child').click()");
     waitFor("modal.open && !!$('.recent')");
+    js("$('.projectTabs button').click()");
+    assertEquals(
+        "true",
+        js(
+            "$('.recent').textContent.includes('Photo"
+                + " example')&&$('.recent').textContent.includes('Collage"
+                + " example')&&!$('.recent').textContent.includes('Video example')"));
+    snapshot("tabs");
+    js("$('.projectTabs button:last-child').click()");
+    assertEquals(
+        "true",
+        js(
+            "$('.recent').textContent.includes('Video"
+                + " example')&&!$('.recent').textContent.includes('Photo example')"));
+    js(
+        "for(const kind of"
+            + " ['Photo','Collage','Video'])Studio.delete('tab'+kind);modal.close();settings()");
+    assertEquals("true", js("!modal.querySelector('[name=size],[name=resolution]')"));
     js("modal.close()");
   }
 
@@ -307,7 +344,13 @@ public class RenderTest {
     js("restore(redo,undo);save();openProject(JSON.parse(Studio.load(project.id)))");
     assertEquals("-100", js("current().saturation"));
     for (String format : new String[] {"jpg", "png"}) {
-      js("prefs.format='" + format + "';prefs.size=600;exportMenu();$('form').requestSubmit()");
+      js("prefs.format='" + format + "';prefs.size=600;exportMenu()");
+      assertEquals("true", js("$('select[name=size]').value==='screen'"));
+      if (format.equals("png"))
+        js(
+            "var photoSize=$('select[name=size]');photoSize.value='custom';photoSize.onchange();$('input[name=w]').value=600;$('input[name=h]').value=400");
+      else snapshot("photoExport");
+      js("$('form').requestSubmit()");
       waitFor("!busy && notice.textContent.startsWith('Saved to')");
       String name = js("notice.textContent.split('/').pop()").replace("\"", "");
       var resolver = activity.getContentResolver();
@@ -323,8 +366,9 @@ public class RenderTest {
         var uri = android.content.ContentUris.withAppendedId(collection, cursor.getLong(0));
         try (InputStream in = resolver.openInputStream(uri)) {
           Bitmap result = BitmapFactory.decodeStream(in);
-          assertEquals(600, result.getWidth());
-          assertEquals(400, result.getHeight());
+          int[] screen = screenOutput(1.5, false);
+          assertEquals(format.equals("png") ? 600 : screen[0], result.getWidth());
+          assertEquals(format.equals("png") ? 400 : screen[1], result.getHeight());
           assertTrue(Color.green(result.getPixel(50, 50)) > 40);
         } finally {
           resolver.delete(uri, null, null);
@@ -561,31 +605,41 @@ public class RenderTest {
     }
     js(
         "project.clips[0].speed=.8;project.clips[0].rampEnd=1.3;project.clips[1].transition='spin';project.tracks.push({keys:[{t:0,x:-.2,y:0},{t:1,x:.2,y:.2}],type:'text',text:'Studio',name:'Studio',size:10,scale:1,x:0,y:0,offset:0,end:500,duration:1000,color:'#ffffff',animate:true});project.name='LumaAutomation'+Date.now();project.ratio=16/9;exportMenu();var"
-            + " sizeField=modal.querySelector('select[name=size]');sizeField.value='1440';sizeField.onchange();");
-    assertEquals("40", js("qualityRate(1440,60)"));
-    assertEquals("24", js("+modal.querySelector('[name=mbps]').value"));
-    js("$('form').requestSubmit();$('form').requestSubmit()");
-    waitFor("!busy && notice.textContent.startsWith('Saved to')");
-    String name = js("notice.textContent.split('/').pop()").replace("\"", "");
-    var resolver = activity.getContentResolver();
-    var collection = android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
-    try (var cursor =
-        resolver.query(
-            collection,
-            new String[] {"_id"},
-            "_display_name=? AND owner_package_name=?",
-            new String[] {name, activity.getPackageName()},
-            null)) {
-      assertTrue(cursor.moveToFirst());
-      var uri = android.content.ContentUris.withAppendedId(collection, cursor.getLong(0));
-      try (MediaMetadataRetriever reader = new MediaMetadataRetriever()) {
-        reader.setDataSource(activity, uri);
-        assertEquals("1440", reader.extractMetadata(19));
-        assertEquals("2560", reader.extractMetadata(18));
-        assertEquals("yes", reader.extractMetadata(16));
-        assertNotNull(reader.getFrameAtTime(200000));
-      } finally {
-        resolver.delete(uri, null, null);
+            + " sizeField=modal.querySelector('select[name=size]');");
+    for (boolean screen : new boolean[] {true, false}) {
+      if (!screen)
+        js(
+            "exportMenu();sizeField=$('select[name=size]');sizeField.value='1440';sizeField.onchange()");
+      else {
+        assertEquals("true", js("sizeField.value==='screen'"));
+        snapshot("videoExport");
+      }
+      assertEquals("40", js("qualityRate(1440,60)"));
+      if (!screen) assertEquals("24", js("+modal.querySelector('[name=mbps]').value"));
+      js("$('form').requestSubmit()");
+      waitFor("!busy && notice.textContent.startsWith('Saved to')");
+      String name = js("notice.textContent.split('/').pop()").replace("\"", "");
+      var resolver = activity.getContentResolver();
+      var collection = android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+      try (var cursor =
+          resolver.query(
+              collection,
+              new String[] {"_id"},
+              "_display_name=? AND owner_package_name=?",
+              new String[] {name, activity.getPackageName()},
+              null)) {
+        assertTrue(cursor.moveToFirst());
+        var uri = android.content.ContentUris.withAppendedId(collection, cursor.getLong(0));
+        try (MediaMetadataRetriever reader = new MediaMetadataRetriever()) {
+          reader.setDataSource(activity, uri);
+          int[] expected = screen ? screenOutput(16.0 / 9, true) : new int[] {2560, 1440};
+          assertEquals("" + expected[1], reader.extractMetadata(19));
+          assertEquals("" + expected[0], reader.extractMetadata(18));
+          assertEquals("yes", reader.extractMetadata(16));
+          assertNotNull(reader.getFrameAtTime(200000));
+        } finally {
+          resolver.delete(uri, null, null);
+        }
       }
     }
     assertEquals(

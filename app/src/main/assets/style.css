@@ -1156,3 +1156,49 @@ output {
     display: none;
   }
 }
+
+.library .projectTabs {
+  margin: 4px 0 14px;
+  padding: 4px;
+  border-radius: 18px;
+  background: #100e1866;
+}
+.projectTabs .icon {
+  flex: 1;
+  flex-direction: row;
+  gap: 7px;
+  min-height: 44px;
+  font-size: 14px;
+  color: #d4c9df;
+}
+.projectTabs .icon svg {
+  width: 19px;
+  height: 19px;
+}
+.projectTabs small {
+  color: inherit;
+  font-size: 11px;
+  background: #ffffff16;
+  border-radius: 12px;
+  min-width: 20px;
+  padding: 2px 5px;
+}
+.projectTabs [aria-pressed="true"] {
+  background: linear-gradient(125deg, #8664d6, #5741a2);
+  color: white;
+}
+.library .recent {
+  max-height: calc(88dvh - 215px);
+  min-height: 58px;
+  overflow: auto;
+}
+.exportForm select[name="size"] {
+  max-width: 68%;
+  font-size: 13px;
+}
+.exportForm label {
+  justify-content: space-between;
+}
+.exportForm [hidden] {
+  display: none !important;
+}

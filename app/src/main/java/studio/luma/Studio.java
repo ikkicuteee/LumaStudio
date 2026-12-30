@@ -450,6 +450,14 @@ public class Studio extends Activity {
 
   class Bridge {
     @JavascriptInterface
+    public String screenPixels() {
+      // Use panel pixels independently of WebView zoom, rotation and system bars.
+      Display.Mode mode = getWindowManager().getDefaultDisplay().getMode();
+      int w = mode.getPhysicalWidth(), h = mode.getPhysicalHeight();
+      return "[" + Math.min(w, h) + "," + Math.max(w, h) + "]";
+    }
+
+    @JavascriptInterface
     public void saveCaptions(String text) {
       runOnUiThread(
           () -> {

@@ -16,8 +16,6 @@ let prefs = {
   theme: "sage",
   format: "jpg",
   quality: 93,
-  size: 2048,
-  resolution: 1080,
   fps: 30,
   autosave: true,
   hardware: false,
@@ -129,15 +127,7 @@ function fields(title, values, commit) {
     const l = el("label"),
       input = el(Array.isArray(options) ? "select" : "input");
     if (Array.isArray(options))
-      for (const o of options)
-        input.add(
-          new Option(
-            (k === "resolution" || k === "size") && o === 1440
-              ? "HD/HQ 1440p"
-              : o,
-            o,
-          ),
-        );
+      for (const o of options) input.add(new Option(o, o));
     else if (typeof v === "boolean") {
       input.type = "checkbox";
       input.checked = v;
@@ -183,18 +173,7 @@ function settings() {
     "Studio settings",
     [
       ["theme", "Palette", prefs.theme, ["sage", "ocean", "lavender"]],
-      ["format", "Photo format", prefs.format, ["jpg", "png"]],
-      ["quality", "JPEG quality", prefs.quality, { min: 1, max: 100 }],
-      ["size", "Photo long edge", prefs.size, { min: 64, max: 6000 }],
-      [
-        "resolution",
-        "Video short edge",
-        prefs.resolution,
-        [720, 1080, 1440, 2160],
-      ],
-      ["fps", "Frame rate", prefs.fps, [24, 30, 60]],
       ["gpu", "GPU live preview", prefs.gpu !== false],
-      ["hardware", "Hardware H.264", prefs.hardware],
       ["maskRate", "AI samples / second", prefs.maskRate, [6, 12, 24]],
       ["autosave", "Autosave", prefs.autosave],
     ],
@@ -209,7 +188,7 @@ function settings() {
     el(
       "p",
       "",
-      "Sage Calm, Ocean Mist or Lavender Dusk. Luma Studio 0.2 processes your media locally. Only voice recording uses the microphone.",
+      "Sage Calm, Ocean Mist or Lavender Dusk. Luma Studio processes your media locally. Only voice recording uses the microphone.",
     ),
     f.lastChild,
   );
@@ -299,6 +278,7 @@ function home() {
   );
   main.replaceChildren(brand, choices);
 }
+let projectTab = null;
 function library(kind) {
   const photo = kind === "Photo",
     projects = kind === "Projects",
@@ -334,65 +314,98 @@ function library(kind) {
   );
   const content = el("section", "library");
   content.append(top, actions);
-  for (const [id, name, type, thumb] of JSON.parse(Studio.list())) {
-    if (!projects) break;
-    const card = el("article", "row"),
-      open = btn(
-        "",
-        () => {
-          modal.close();
-          openProject(JSON.parse(Studio.load(id)));
-        },
-        "row",
-      );
-    const img = el("img");
-    if (thumb) img.src = thumb;
-    open.append(img, el("strong", "", name));
-    const manage = icon(
-      "More",
-      "Manage",
-      () => {
-        modal.close();
-        fields(
-          "Manage project",
-          [
-            ["name", "Name", name],
-            ["remove", "Delete project", false],
-          ],
-          (v) => {
-            if (v.remove) {
-              modal.replaceChildren(
-                el("h2", "", "Delete this project?"),
-                el("p", "", name),
-                row(
-                  btn("Cancel", () => modal.close()),
-                  btn("Delete", () => {
-                    Studio.delete(id);
-                    modal.close();
-                    library(kind);
-                  }),
-                ),
-              );
-              modal.showModal();
-              return;
-            }
-            const p = JSON.parse(Studio.load(id));
-            p.name = v.name || name;
-            const err = Studio.save(JSON.stringify(p), "");
-            if (err) toast(err);
-            library(kind);
-          },
-        );
-      },
-      true,
-    );
-    card.append(open, manage);
-    list.append(card);
-  }
   if (projects) {
-    if (!list.children.length)
-      list.append(el("p", "", "Your saved edits will appear here."));
-    content.append(list, actions);
+    const records = JSON.parse(Studio.list());
+    const group = (type) => (type === "Video" ? "Videos" : "Photos");
+    const tabs = el("nav", "projectTabs");
+    tabs.setAttribute("aria-label", "Project type");
+    function selectTab(category) {
+      projectTab = category;
+      for (const tab of tabs.children)
+        tab.setAttribute(
+          "aria-pressed",
+          String(tab.dataset.group === category),
+        );
+      list.replaceChildren();
+      for (const [id, name, type, thumb] of records) {
+        if (group(type) !== category) continue;
+        const card = el("article", "row"),
+          open = btn(
+            "",
+            () => {
+              modal.close();
+              openProject(JSON.parse(Studio.load(id)));
+            },
+            "row",
+          );
+        const img = el("img");
+        if (thumb) img.src = thumb;
+        open.append(img, el("strong", "", name));
+        const manage = icon(
+          "More",
+          "Manage",
+          () => {
+            modal.close();
+            fields(
+              "Manage project",
+              [
+                ["name", "Name", name],
+                ["remove", "Delete project", false],
+              ],
+              (v) => {
+                if (v.remove) {
+                  modal.replaceChildren(
+                    el("h2", "", "Delete this project?"),
+                    el("p", "", name),
+                    row(
+                      btn("Cancel", () => modal.close()),
+                      btn("Delete", () => {
+                        Studio.delete(id);
+                        modal.close();
+                        library(kind);
+                      }),
+                    ),
+                  );
+                  modal.showModal();
+                  return;
+                }
+                const p = JSON.parse(Studio.load(id));
+                p.name = v.name || name;
+                const err = Studio.save(JSON.stringify(p), "");
+                if (err) toast(err);
+                library(kind);
+              },
+            );
+          },
+          true,
+        );
+        card.append(open, manage);
+        list.append(card);
+      }
+      if (!list.children.length)
+        list.append(
+          el(
+            "p",
+            "",
+            "No saved " +
+              (category === "Videos" ? "videos" : "photos") +
+              " yet.",
+          ),
+        );
+      list.scrollTop = 0;
+    }
+    for (const [label, glyph] of [
+      ["Photos", "Photo"],
+      ["Videos", "Movie"],
+    ]) {
+      const count = records.filter((row) => group(row[2]) === label).length;
+      const tab = icon(glyph, label, () => selectTab(label));
+      tab.append(el("small", "", String(count)));
+      tab.dataset.group = label;
+      tabs.append(tab);
+    }
+    content.append(tabs, list, actions);
+    selectTab(projectTab || group(records[0]?.[2]));
   }
   modal.replaceChildren(content);
   modal.showModal();
@@ -2817,100 +2830,142 @@ function qualityRate(size, fps) {
     1080: [10, 16],
     1440: [24, 40],
     2160: [48, 72],
-  }[size] || [10, 16];
-  return fps >= 50 ? fast : normal;
+  }[size] || [
+    Math.max(5, Math.round(14 * (size / 1080) ** 2)),
+    Math.max(8, Math.round(22 * (size / 1080) ** 2)),
+  ];
+  return Math.min(120, fps >= 50 ? fast : normal);
+}
+// Fit Screen to the physical display in the project's orientation. The
+// editor viewport excludes system bars and uses CSS pixels, so it is not
+// a reliable measure of the panel. Video codecs need even dimensions.
+function outputSize(preset, ratio, movie) {
+  const [short, long] = JSON.parse(Studio.screenPixels());
+  const aspect = Math.max(ratio, 1 / ratio);
+  const edge =
+    preset === "screen" ? Math.min(short, long / aspect) : Number(preset);
+  const unit = movie ? 2 : 1;
+  const round = (value) => Math.max(unit, Math.round(value / unit) * unit);
+  const pair = [round(edge * aspect), round(edge)];
+  return ratio >= 1 ? pair : pair.reverse();
 }
 function exportMenu() {
-  const ratio = project.ratio;
-  if (video()) {
-    fields(
-      "Export MP4",
-      [
-        ["size", "Short edge", prefs.resolution, [720, 1080, 1440, 2160]],
-        ["fps", "FPS", prefs.fps, [24, 30, 60]],
-        [
-          "mbps",
-          "Bitrate (Mbps)",
-          qualityRate(prefs.resolution, prefs.fps),
-          { min: 1, max: 120 },
-        ],
-        [
-          "codec",
-          "Encoder",
-          prefs.hardware ? "H.264 device" : "H.264 software",
-          ["H.264 software", "H.264 device", "H.265 device"],
-        ],
-      ],
-      (v) => {
-        const size = v.size;
-        let w = Math.round((size * Math.max(1, ratio)) / 2) * 2,
-          h = Math.round((size * Math.max(1, 1 / ratio)) / 2) * 2;
-        fields(
-          "Confirm output",
-          [
-            ["w", "Width", w, { min: 64, max: 8192, step: 2 }],
-            ["h", "Height", h, { min: 64, max: 8192, step: 2 }],
-          ],
-          (dims) =>
-            renderMovie(false, {
-              ...v,
-              ...dims,
-              hevc: v.codec.startsWith("H.265"),
-              hardware: v.codec.endsWith("device"),
-            }),
-        );
-      },
-    );
-    const controls = modal.querySelector("form").elements;
-    controls.namedItem("size").onchange = controls.fps.onchange = () => {
-      controls.mbps.value = qualityRate(
-        controls.namedItem("size").value,
-        +controls.fps.value,
-      );
-    };
-    return;
-  }
-  const [w, h] = dimensions(prefs.size, ratio);
+  const ratio = project.ratio,
+    movie = video();
+  const presets = ["screen", "720", "1080", "1440", "2160", "custom"];
+  const names = ["Screen", "HD", "Full HD", "HD/HQ 1440p", "4K", "Custom"];
+  const [w, h] = outputSize("screen", ratio, movie);
+  const limits = movie
+    ? { min: 64, max: 8192, step: 2 }
+    : { min: 1, max: 8192 };
   fields(
-    "Export photo",
+    movie ? "Export video" : "Export photo",
     [
-      [
-        "format",
-        "Format",
-        project.transparent ? "png" : prefs.format,
-        ["png", "jpg"],
-      ],
-      ["quality", "JPEG quality", prefs.quality, { min: 1, max: 100 }],
-      ["w", "Width", w, { min: 1, max: 8192 }],
-      ["h", "Height", h, { min: 1, max: 8192 }],
+      ["size", "Resolution", "screen", presets],
+      ["w", "Width", w, limits],
+      ["h", "Height", h, limits],
+      ...(movie
+        ? [
+            ["fps", "FPS", prefs.fps, [24, 30, 60]],
+            [
+              "mbps",
+              "Bitrate (Mbps)",
+              qualityRate(Math.min(w, h), prefs.fps),
+              { min: 1, max: 120 },
+            ],
+            [
+              "codec",
+              "Encoder",
+              prefs.hardware ? "H.264 device" : "H.264 software",
+              ["H.264 software", "H.264 device", "H.265 device"],
+            ],
+          ]
+        : [
+            [
+              "format",
+              "Format",
+              project.transparent ? "png" : prefs.format,
+              ["png", "jpg"],
+            ],
+            ["quality", "JPEG quality", prefs.quality, { min: 1, max: 100 }],
+          ]),
     ],
-    async (v) => {
-      if (v.w * v.h > 16000000)
-        return toast("Choose up to 16 megapixels for this renderer.");
-      progress("Rendering photo…");
-      await new Promise((r) => setTimeout(r, 60));
-      const canvas = surface(v.w, v.h),
-        p = clone(project);
-      if (v.format === "jpg") p.transparent = false;
-      await photo(p, canvas, true);
-      const date = new Date(),
-        part = (x) => String(x).padStart(2, "0");
-      const stem = p.original
-        ? p.original.replace(/\.[^.]+$/, "") + "_edit"
-        : part(date.getMonth() + 1) +
-          part(date.getDate()) +
-          part(date.getFullYear() % 100) +
-          (p.kind === "Collage" ? "_collage" : "_new");
-      progress("Saving to Pictures…");
-      const uri = canvas.toDataURL(
-        v.format === "png" ? "image/png" : "image/jpeg",
-        v.quality / 100,
-      );
-      if (!uri.includes(",") || uri.length < 50)
-        throw Error("Image too large for this device.");
-      Studio.export(uri.split(",")[1], stem, v.format);
-    },
+    (v) =>
+      movie
+        ? renderMovie(false, {
+            ...v,
+            hevc: v.codec.startsWith("H.265"),
+            hardware: v.codec.endsWith("device"),
+          })
+        : exportPhoto(v),
   );
+  const form = modal.querySelector("form"),
+    controls = form.elements,
+    size = controls.namedItem("size");
+  form.classList.add("exportForm");
+  form.querySelector("button[type=submit] span").textContent = "Export";
+  for (const [i, key] of presets.entries()) {
+    size.options[i].text =
+      key === "custom"
+        ? names[i]
+        : names[i] + " · " + outputSize(key, ratio, movie).join(" × ");
+  }
+  function bitrate() {
+    controls.mbps.value = qualityRate(
+      Math.min(+controls.w.value, +controls.h.value),
+      +controls.fps.value,
+    );
+  }
+  function resolution() {
+    const custom = size.value === "custom";
+    if (!custom)
+      [controls.w.value, controls.h.value] = outputSize(
+        size.value,
+        ratio,
+        movie,
+      );
+    for (const field of [controls.w, controls.h]) {
+      field.parentElement.hidden = !custom;
+      field.disabled = !custom;
+    }
+    if (movie) bitrate();
+  }
+  size.onchange = resolution;
+  resolution();
+  if (movie) {
+    controls.fps.onchange = controls.w.onchange = controls.h.onchange = bitrate;
+  } else {
+    controls.format.onchange = () => {
+      controls.quality.parentElement.hidden = controls.format.value === "png";
+    };
+    controls.format.onchange();
+  }
+}
+async function exportPhoto(v) {
+  if (v.w * v.h > 16000000)
+    return toast("Choose up to 16 megapixels for this renderer.");
+  progress("Rendering photo…");
+  await new Promise((r) => setTimeout(r, 60));
+  const canvas = surface(v.w, v.h),
+    p = clone(project);
+  if (v.format === "jpg") p.transparent = false;
+  await photo(p, canvas, true);
+  const date = new Date(),
+    part = (x) => String(x).padStart(2, "0");
+  const stem = p.original
+    ? p.original.replace(/\.[^.]+$/, "") + "_edit"
+    : part(date.getMonth() + 1) +
+      part(date.getDate()) +
+      part(date.getFullYear() % 100) +
+      (p.kind === "Collage" ? "_collage" : "_new");
+  progress("Saving to Pictures…");
+  const uri = canvas.toDataURL(
+    v.format === "png" ? "image/png" : "image/jpeg",
+    v.quality / 100,
+  );
+  if (!uri.includes(",") || uri.length < 50)
+    throw Error("Image too large for this device.");
+  Studio.export(uri.split(",")[1], stem, v.format);
 }
 document.body.className = prefs.theme;
 const categories = [

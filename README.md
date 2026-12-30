@@ -29,7 +29,7 @@ The Android activity and bridge live in app/src/main/java/studio/luma. Movie bui
 
 ## Version 0.2.0
 
-- Select HD/HQ 1440p in settings or the MP4 export dialog. A 16:9 project renders at 2560 × 1440. Portrait swaps the dimensions. The suggested bitrate is 24 Mbps at 24/30 fps or 40 Mbps at 60 fps. Check available storage first.
+- Select HD/HQ 1440p in the export dialog. A 16:9 project renders at 2560 × 1440. Portrait swaps the dimensions. The suggested bitrate is 24 Mbps at 24/30 fps or 40 Mbps at 60 fps. Check available storage first.
 - Play follows the whole timeline. See version 0.5.0 below. For unavailable media, use Relink and choose a replacement of the same kind.
 - Import SubRip (.srt) captions as editable timed titles, up to 100 cues per import. Review timings before export. These are burned into the picture. Save SRT exports imported cues with edited text and timing. If there are no imported cues it uses all text tracks.
 - Object selection recognizes the 20 Pascal VOC categories. Refine edges manually. Restoration upscales luminance in tiles from a source reduced to at most 1024 pixels on its longest side. Keep the original for comparison.
@@ -61,3 +61,9 @@ The Android activity and bridge live in app/src/main/java/studio/luma. Movie bui
 - Simple cuts stream source clips directly. Edits with transitions, extra tracks or cutouts prepare a composite first. Replay uses that preview until the edit changes. Loading a new source may briefly interrupt playback.
 - Move, pinch and draw with a live preview. The editor reuses processed layer pixels and recomputes full-resolution exports separately.
 - Photo cutouts interpolate the subject mask using source luminance at edges. Video refines the 256 × 256 prediction on a 512 × 512 grid. Feather softens boundaries. Fine hair, motion and similar foreground and background colors can still produce artifacts.
+
+## Version 0.6.0
+
+- Projects has separate Photos and Videos tabs with counts. Photos includes collages.
+- Choose resolution when exporting. Screen is selected every time, including when reopening an older project. It fits the project inside the display's physical pixel dimensions in the correct orientation. For example, 1260 × 2800 gives 2240 × 1260 for landscape 16:9. Video dimensions round to even pixels.
+- Choose HD, Full HD, HD/HQ 1440p, 4K, or Custom to override Screen for one export. Check the pixel dimensions shown next to each option. Custom exposes editable width and height. These choices do not resize the project or original media.
