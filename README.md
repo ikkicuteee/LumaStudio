@@ -1,5 +1,7 @@
 # Luma Studio
 
+[Download the Android APK (v0.6.0, debug build)](https://github.com/ikkicuteee/LumaStudio/releases/download/v0.6.0/LumaStudio-0.6-debug.apk) · [All releases](https://github.com/ikkicuteee/LumaStudio/releases)
+
 A local Android editor for stills, collages and short videos. Open this folder in Android Studio with JDK 17 or 21, SDK 35 and an updated Android System WebView. The app requires Android 10 or newer. Internet access is needed for the first Gradle build. The installed app has no Internet permission.
 
 ## Build and run
